@@ -1,0 +1,456 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: MicroFarm - serverless backend for a microgreens IoT system
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  IotEndpoint:
+    Type: String
+    Description: aws iot describe-endpoint --endpoint-type iot:Data-ATS
+  MasterKeyParam:
+    Type: String
+    Default: /microfarm/master-key
+    Description: SSM SecureString created before the first deployment
+  WebOrigin:
+    Type: String
+    Default: http://localhost:8080
+  AlarmEmail:
+    Type: String
+    Default: ""
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    CodeUri: ../src
+    Tracing: Active
+    Environment:
+      Variables:
+        TABLE_PREFIX: !Sub "microfarm-${Stage}"
+        IMAGES_BUCKET: !Sub "microfarm-${Stage}-images-${AWS::AccountId}"
+        IOT_ENDPOINT: !Ref IotEndpoint
+        MASTER_KEY_PARAM: !Ref MasterKeyParam
+
+Resources:
+  # ------------------------------------------------------------------ Дані
+  DevicesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "microfarm-${Stage}-Devices"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: device_id, AttributeType: S}
+        - {AttributeName: owner_id, AttributeType: S}
+      KeySchema: [{AttributeName: device_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_owner
+          KeySchema: [{AttributeName: owner_id, KeyType: HASH}]
+          # Без latest: телеметрія не спричиняє зайвого запису в індекс
+          Projection: {ProjectionType: INCLUDE, NonKeyAttributes: [name, type, conn]}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  TelemetryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "microfarm-${Stage}-Telemetry"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: device_id, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: device_id, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      TimeToLiveSpecification: {AttributeName: expire_at, Enabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  CommandsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "microfarm-${Stage}-Commands"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: command_id, AttributeType: S}
+        - {AttributeName: device_id, AttributeType: S}
+        - {AttributeName: created_at, AttributeType: N}
+      KeySchema: [{AttributeName: command_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_device
+          KeySchema:
+            - {AttributeName: device_id, KeyType: HASH}
+            - {AttributeName: created_at, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  ImagesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "microfarm-${Stage}-Images"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: image_id, AttributeType: S}
+        - {AttributeName: device_id, AttributeType: S}
+        - {AttributeName: created_at, AttributeType: N}
+      KeySchema: [{AttributeName: image_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_device
+          KeySchema:
+            - {AttributeName: device_id, KeyType: HASH}
+            - {AttributeName: created_at, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "microfarm-${Stage}-Events"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: device_id, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: device_id, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      TimeToLiveSpecification: {AttributeName: expire_at, Enabled: true}
+
+  ImagesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "microfarm-${Stage}-images-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      LifecycleConfiguration:
+        Rules:
+          - Id: photos
+            Status: Enabled
+            Prefix: devices/
+            Transitions: [{StorageClass: STANDARD_IA, TransitionInDays: 30}]
+            ExpirationInDays: 180
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
+
+  ImagesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImagesBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ImagesBucket.Arn, !Sub "${ImagesBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  # ------------------------------------------------------------------ Функції
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: microfarm.handlers.ingest
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig: {OnFailure: {Type: SQS, Destination: !GetAtt DeadLetterQueue.Arn}}
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: [!GetAtt TelemetryTable.Arn, !GetAtt EventsTable.Arn]
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt DevicesTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt CommandsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt ImagesTable.Arn
+            - Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::microfarm-${Stage}-images-${AWS::AccountId}/devices/*"
+            - Effect: Allow
+              Action: [iot:Publish]
+              Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/*/command"
+            - Effect: Allow
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MasterKeyParam}"
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: microfarm.handlers.api
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource: [!GetAtt DevicesTable.Arn, !Sub "${DevicesTable.Arn}/index/*"]
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: [!GetAtt TelemetryTable.Arn, !Sub "${ImagesTable.Arn}/index/*"]
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !GetAtt ImagesTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+              Resource: [!GetAtt CommandsTable.Arn, !Sub "${CommandsTable.Arn}/index/*"]
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::microfarm-${Stage}-images-${AWS::AccountId}/devices/*"
+            - Effect: Allow
+              Action: [iot:Publish]
+              Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/*/command"
+            - Effect: Allow
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MasterKeyParam}"
+      Events:
+        Any:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/{proxy+}", Method: ANY}
+
+  ImageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: microfarm.handlers.image_created
+      MemorySize: 512
+      Timeout: 30
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig: {OnFailure: {Type: SQS, Destination: !GetAtt DeadLetterQueue.Arn}}
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt ImagesTable.Arn
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::microfarm-${Stage}-images-${AWS::AccountId}/devices/*"
+            - Effect: Allow
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MasterKeyParam}"
+      Events:
+        Uploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref ImagesBucket
+            Events: s3:ObjectCreated:*
+            Filter: {S3Key: {Rules: [{Name: prefix, Value: devices/}, {Name: suffix, Value: .jpg}]}}
+
+  # ------------------------------------------------------------------ REST API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default          # rawPath без префікса стадії
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              audience: [!Ref UserPoolClient]
+      DefaultRouteSettings: {ThrottlingRateLimit: 100, ThrottlingBurstLimit: 200}
+      CorsConfiguration:
+        AllowOrigins: [!Ref WebOrigin]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [Authorization, Content-Type, Idempotency-Key]
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "microfarm-${Stage}"
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies: {PasswordPolicy: {MinimumLength: 12, RequireNumbers: true, RequireLowercase: true}}
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      IdTokenValidity: 1
+      TokenValidityUnits: {IdToken: hours}
+
+  # ------------------------------------------------------------------ IoT Core
+  DevicePolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyName: !Sub "microfarm-${Stage}-device"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: iot:Connect
+            Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/${!iot:Connection.Thing.ThingName}"
+            Condition: {Bool: {"iot:Connection.Thing.IsAttached": ["true"]}}
+          - Effect: Allow
+            Action: [iot:Publish, iot:RetainPublish]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/telemetry"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/status"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/alerts"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/command/ack"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/image/status"
+          - Effect: Allow
+            Action: iot:Subscribe
+            Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/microfarm/${!iot:Connection.Thing.ThingName}/command"
+          - Effect: Allow
+            Action: iot:Receive
+            Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/microfarm/${!iot:Connection.Thing.ThingName}/command"
+
+  RuleErrorsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: iot.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: dlq
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt DeadLetterQueue.Arn}
+
+  TelemetryRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Sql: SELECT *, topic(2) AS device_id, topic(3) AS kind FROM 'microfarm/+/telemetry'
+        AwsIotSqlVersion: "2016-03-23"
+        Actions: [{Lambda: {FunctionArn: !GetAtt IngestFunction.Arn}}]
+        ErrorAction: {Sqs: {QueueUrl: !Ref DeadLetterQueue, RoleArn: !GetAtt RuleErrorsRole.Arn, UseBase64: true}}
+  StatusRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Sql: SELECT *, topic(2) AS device_id, topic(3) AS kind FROM 'microfarm/+/status'
+        AwsIotSqlVersion: "2016-03-23"
+        Actions: [{Lambda: {FunctionArn: !GetAtt IngestFunction.Arn}}]
+        ErrorAction: {Sqs: {QueueUrl: !Ref DeadLetterQueue, RoleArn: !GetAtt RuleErrorsRole.Arn, UseBase64: true}}
+  AlertsRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Sql: SELECT *, topic(2) AS device_id, topic(3) AS kind FROM 'microfarm/+/alerts'
+        AwsIotSqlVersion: "2016-03-23"
+        Actions: [{Lambda: {FunctionArn: !GetAtt IngestFunction.Arn}}]
+        ErrorAction: {Sqs: {QueueUrl: !Ref DeadLetterQueue, RoleArn: !GetAtt RuleErrorsRole.Arn, UseBase64: true}}
+  AckRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Sql: SELECT *, topic(2) AS device_id, 'command/ack' AS kind FROM 'microfarm/+/command/ack'
+        AwsIotSqlVersion: "2016-03-23"
+        Actions: [{Lambda: {FunctionArn: !GetAtt IngestFunction.Arn}}]
+        ErrorAction: {Sqs: {QueueUrl: !Ref DeadLetterQueue, RoleArn: !GetAtt RuleErrorsRole.Arn, UseBase64: true}}
+  ImageRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Sql: SELECT *, topic(2) AS device_id, 'image/status' AS kind FROM 'microfarm/+/image/status'
+        AwsIotSqlVersion: "2016-03-23"
+        Actions: [{Lambda: {FunctionArn: !GetAtt IngestFunction.Arn}}]
+        ErrorAction: {Sqs: {QueueUrl: !Ref DeadLetterQueue, RoleArn: !GetAtt RuleErrorsRole.Arn, UseBase64: true}}
+
+  IngestPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref IngestFunction
+      Action: lambda:InvokeFunction
+      Principal: iot.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:rule/*"
+
+  # ------------------------------------------------------------ Спостережуваність
+  IngestLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${IngestFunction}", RetentionInDays: 30}
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
+  ImageLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ImageFunction}", RetentionInDays: 30}
+
+  LatencyMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref IngestLogs
+      FilterPattern: '{ $.event = "telemetry_stored" }'
+      MetricTransformations:
+        - {MetricNamespace: MicroFarm, MetricName: TelemetryIngestLatency, MetricValue: $.latency_ms, Unit: Milliseconds}
+  CommandMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref IngestLogs
+      FilterPattern: '{ $.event = "command_ack" && $.state = "delivered" }'
+      MetricTransformations:
+        - {MetricNamespace: MicroFarm, MetricName: CommandRoundTrip, MetricValue: $.round_trip_ms, Unit: Milliseconds}
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties: {TopicArn: !Ref AlarmTopic, Protocol: email, Endpoint: !Ref AlarmEmail}
+
+  DlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Unprocessed messages in the dead letter queue
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlarmTopic]
+  LatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Telemetry p95 latency above 2 s
+      Namespace: MicroFarm
+      MetricName: TelemetryIngestLatency
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 2000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  ImagesBucketName:
+    Value: !Ref ImagesBucket
+  DevicePolicyName:
+    Value: !Ref DevicePolicy

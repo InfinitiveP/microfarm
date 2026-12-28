@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "author": "MicroFarm",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": { "env": "micropython-20260406-v1.28.0" } },
+    { "type": "wokwi-dht22", "id": "dht", "top": -105, "left": -140, "attrs": { "temperature": "22.5", "humidity": "60" } },
+    { "type": "wokwi-photoresistor-sensor", "id": "ldr", "top": 90, "left": -270, "attrs": { "lux": "500" } },
+    { "type": "wokwi-potentiometer", "id": "soil", "top": 180, "left": -200, "attrs": { "value": "560", "label": "SOIL" } },
+    { "type": "board-ssd1306", "id": "oled", "top": -70, "left": 190, "attrs": { "i2cAddress": "0x3c" } },
+    { "type": "wokwi-led", "id": "ledPump", "top": 110, "left": 220, "attrs": { "color": "blue", "label": "PUMP" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 175, "left": 150, "attrs": { "value": "220" } },
+    { "type": "wokwi-led", "id": "ledLamp", "top": 110, "left": 300, "attrs": { "color": "purple", "label": "LAMP" } },
+    { "type": "wokwi-resistor", "id": "r2", "top": 215, "left": 150, "attrs": { "value": "220" } },
+    { "type": "wokwi-slide-switch", "id": "cut", "top": 60, "left": 390, "attrs": { "value": "1" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "dht:VCC", "esp:3V3", "red", [] ],
+    [ "dht:SDA", "esp:15", "green", [] ],
+    [ "dht:GND", "esp:GND.1", "black", [] ],
+    [ "ldr:VCC", "esp:3V3", "red", [] ],
+    [ "ldr:GND", "esp:GND.1", "black", [] ],
+    [ "ldr:AO", "esp:34", "orange", [] ],
+    [ "soil:VCC", "esp:3V3", "red", [] ],
+    [ "soil:GND", "esp:GND.1", "black", [] ],
+    [ "soil:SIG", "esp:35", "gold", [] ],
+    [ "oled:VCC", "esp:3V3", "red", [] ],
+    [ "oled:GND", "esp:GND.2", "black", [] ],
+    [ "oled:SCL", "esp:22", "blue", [] ],
+    [ "oled:SDA", "esp:21", "green", [] ],
+    [ "esp:26", "r1:1", "blue", [] ],
+    [ "r1:2", "ledPump:A", "blue", [] ],
+    [ "ledPump:C", "esp:GND.3", "black", [] ],
+    [ "esp:27", "r2:1", "purple", [] ],
+    [ "r2:2", "ledLamp:A", "purple", [] ],
+    [ "ledLamp:C", "esp:GND.3", "black", [] ],
+    [ "cut:2", "esp:4", "white", [] ],
+    [ "cut:1", "esp:GND.3", "black", [] ]
+  ]
+}

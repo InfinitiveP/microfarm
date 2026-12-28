@@ -1,0 +1,30 @@
+MicroFarm у Wokwi, 27.12.2026, micropython-20260406-v1.28.0, broker.hivemq.com:8883 TLS, scripts/local_stand.py
+[    3.2] BOOT  shelf-001 boot 96e3f8 буфер 0
+[    3.5] PUMP  полив 3 с, вологість 24 %
+[    3.8] WIFI  підключення до Wokwi-GUEST
+[    5.9] WIFI  IP 10.10.0.2
+[    6.0] TIME  NTP синхронізовано
+[    8.8] BUF   96e3f8-1 у буфері 1
+[    9.3] MQTT  онлайн, broker.hivemq.com сесія 1 буфер 1
+[   10.2] SYNC  передано 1 втрачено 0
+(рядки 10.2-28.1 не збережено: TX 96e3f8-2, команди LAMP_SET і SET_CONFIG succeeded)
+[   28.1] ACK   cmd-0d01be02d20a delivered
+[   28.2] ACK   cmd-0d01be02d20a failed SOAK_PAUSE
+[   28.7] NET   зв'язок вимкнено перемикачем
+[   28.8] BUF   96e3f8-3 у буфері 1
+[   30.1] ALERT DRY_SUBSTRATE 24
+[   34.8] PUMP  полив 3 с, вологість 24 %
+[   38.8] BUF   96e3f8-4 у буфері 2
+[   48.9] BUF   96e3f8-5 у буфері 3
+[   58.9] BUF   96e3f8-6 у буфері 4
+[   65.1] PUMP  полив 3 с, вологість 24 %
+[   68.9] BUF   96e3f8-7 у буфері 5
+[   74.7] WIFI  підключення до Wokwi-GUEST
+[   75.9] WIFI  IP 10.10.0.2
+[   79.1] BUF   96e3f8-8 у буфері 6
+[   79.2] MQTT  онлайн, broker.hivemq.com сесія 1 буфер 6
+[   82.4] SYNC  передано 6 втрачено 0
+[   89.1] TX    96e3f8-9 PUBACK 72 мс
+[   95.3] PUMP  полив 3 с, вологість 24 %
+[   99.1] TX    96e3f8-10 PUBACK 56 мс
+[   99.1] STAT  PUBACK n=10 p50=66 p95=89 max=89 мс | reconnect=1 sync=7 buf=0 dup=0 rejected=0

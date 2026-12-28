@@ -1,0 +1,107 @@
+{
+ "payload_bytes": 117,
+ "publish_bytes": 222,
+ "message_bytes": 375,
+ "buffer": {
+  "hours": 8,
+  "per_hour": 60,
+  "bytes": 118,
+  "reserve": 1.2,
+  "records": 576,
+  "total_bytes": 67968
+ },
+ "rows": [
+  {
+   "devices": 1,
+   "msg_per_s": 0.017,
+   "messages_day": 1440,
+   "telemetry_mb_day": 0.54,
+   "photos_day": 48,
+   "photos_mb_day": 5.0,
+   "api_rps_avg": 0.022,
+   "api_rps_peak": 0.08,
+   "out_gb_month": 0.3,
+   "ddb_gb_90d": 0.039,
+   "s3_gb_30d": 0.14,
+   "cost": {
+    "IoT Core": 0.0644,
+    "Lambda": 0.0423,
+    "DynamoDB": 0.0745,
+    "S3": 0.0105,
+    "API Gateway": 0.0576,
+    "CloudWatch Logs": 0.027,
+    "Вихідний трафік": 0.0
+   },
+   "cost_total": 0.276
+  },
+  {
+   "devices": 10,
+   "msg_per_s": 0.167,
+   "messages_day": 14400,
+   "telemetry_mb_day": 5.4,
+   "photos_day": 480,
+   "photos_mb_day": 50.4,
+   "api_rps_avg": 0.222,
+   "api_rps_peak": 0.8,
+   "out_gb_month": 2.7,
+   "ddb_gb_90d": 0.389,
+   "s3_gb_30d": 1.44,
+   "cost": {
+    "IoT Core": 0.6437,
+    "Lambda": 0.4234,
+    "DynamoDB": 0.7452,
+    "S3": 0.1051,
+    "API Gateway": 0.576,
+    "CloudWatch Logs": 0.2696,
+    "Вихідний трафік": 0.0
+   },
+   "cost_total": 2.763
+  },
+  {
+   "devices": 100,
+   "msg_per_s": 1.667,
+   "messages_day": 144000,
+   "telemetry_mb_day": 54.0,
+   "photos_day": 4800,
+   "photos_mb_day": 504.0,
+   "api_rps_avg": 2.222,
+   "api_rps_peak": 8.0,
+   "out_gb_month": 27.4,
+   "ddb_gb_90d": 3.888,
+   "s3_gb_30d": 14.4,
+   "cost": {
+    "IoT Core": 6.4368,
+    "Lambda": 4.2336,
+    "DynamoDB": 7.452,
+    "S3": 1.0512,
+    "API Gateway": 5.76,
+    "CloudWatch Logs": 2.6957,
+    "Вихідний трафік": 0.0
+   },
+   "cost_total": 27.629
+  },
+  {
+   "devices": 1000,
+   "msg_per_s": 16.667,
+   "messages_day": 1440000,
+   "telemetry_mb_day": 540.0,
+   "photos_day": 48000,
+   "photos_mb_day": 5040.0,
+   "api_rps_avg": 22.222,
+   "api_rps_peak": 80.0,
+   "out_gb_month": 273.6,
+   "ddb_gb_90d": 38.88,
+   "s3_gb_30d": 144.0,
+   "cost": {
+    "IoT Core": 64.368,
+    "Lambda": 42.336,
+    "DynamoDB": 74.52,
+    "S3": 10.512,
+    "API Gateway": 57.6,
+    "CloudWatch Logs": 26.9568,
+    "Вихідний трафік": 15.624
+   },
+   "cost_total": 291.917
+  }
+ ]
+}

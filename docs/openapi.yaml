@@ -1,0 +1,268 @@
+openapi: 3.1.0
+info:
+  title: MicroFarm API
+  version: 1.0.0
+  description: Прикладний API хмарної IoT-системи вирощування мікрогріну.
+servers:
+  - url: http://127.0.0.1:8080
+    description: локальний стенд
+  - url: https://{api}.execute-api.{region}.amazonaws.com
+    description: AWS API Gateway (HTTP API)
+    variables:
+      api: {default: example}
+      region: {default: eu-central-1}
+security: [{jwt: []}]
+paths:
+  /devices:
+    get:
+      operationId: listDevices
+      summary: Пристрої поточного користувача
+      responses:
+        "200":
+          description: Список пристроїв
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Device"}}
+        "401": {$ref: "#/components/responses/Error"}
+  /devices/{id}/telemetry:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: getLatestTelemetry
+      summary: Останні показники
+      responses:
+        "200":
+          description: Останній запис
+          content: {application/json: {schema: {$ref: "#/components/schemas/Telemetry"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /devices/{id}/status:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: getStatus
+      summary: Зв'язок, розмір буфера і версія конфігурації
+      responses:
+        "200":
+          description: Стан вузла
+          content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /devices/{id}/history:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: getHistory
+      summary: Телеметрія за інтервал часу, посторінково
+      parameters:
+        - {name: from, in: query, description: початок (ISO 8601 UTC); типово 24 год тому, schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: кінець (ISO 8601 UTC); типово зараз, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+        - {name: cursor, in: query, description: next_cursor з попередньої відповіді, schema: {type: string}}
+      responses:
+        "200":
+          description: Сторінка історії
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Telemetry"}}
+                  next_cursor: {type: [string, "null"]}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /devices/{id}/images:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: listImages
+      summary: Останні фотографії з тимчасовими посиланнями
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        "200":
+          description: Фотографії
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Image"}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /devices/{id}/commands:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: listCommands
+      summary: Останні команди пристрою
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {name: state, in: query, schema: {$ref: "#/components/schemas/CommandState"}}
+      responses:
+        "200":
+          description: Команди
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Command"}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createCommand
+      summary: Надіслати команду
+      description: Команда виконується асинхронно, результат повертає GET /commands/{id}.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Повтор запиту з тим самим ключем повертає ту саму команду.
+          schema: {type: string, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CommandRequest"}
+            examples:
+              pump: {value: {command: PUMP_ON, params: {duration_s: 5}}}
+              lamp: {value: {command: LAMP_SET, params: {on: 1}}}
+              config: {value: {command: SET_CONFIG, params: {soil_min: 40, soil_max: 75}}}
+      responses:
+        "202":
+          description: Команду прийнято
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  command_id: {type: string, examples: [cmd-3f9a1c0b7d2e]}
+                  state: {$ref: "#/components/schemas/CommandState"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "429":
+          description: Понад 10 команд за хвилину на пристрій
+          headers: {Retry-After: {schema: {type: integer}}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503": {$ref: "#/components/responses/Error"}
+  /commands/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: getCommand
+      summary: Стан команди
+      responses:
+        "200":
+          description: Команда
+          content: {application/json: {schema: {$ref: "#/components/schemas/Command"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /analysis/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      operationId: getAnalysis
+      summary: Результат аналізу зображення
+      responses:
+        "200":
+          description: Результат або проміжний стан requested
+          content: {application/json: {schema: {$ref: "#/components/schemas/Image"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    jwt: {type: http, scheme: bearer, bearerFormat: JWT, description: ID token з Amazon Cognito}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: string, maxLength: 64}}
+  responses:
+    Error:
+      description: Помилка
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Device:
+      type: object
+      properties:
+        device_id: {type: string, examples: [shelf-001]}
+        name: {type: [string, "null"]}
+        type: {type: [string, "null"], enum: [shelf, camera, null]}
+        online: {type: boolean}
+    Telemetry:
+      type: object
+      required: [id, ts, temp, hum, soil, lux, pump, lamp]
+      properties:
+        device_id: {type: string}
+        id: {type: string, pattern: "^[0-9a-f]{6}-[0-9]{1,9}$"}
+        ts: {type: string, format: date-time}
+        received_at: {type: string, format: date-time}
+        temp: {type: number, minimum: -20, maximum: 60, description: °C}
+        hum: {type: number, minimum: 0, maximum: 100, description: "%"}
+        soil: {type: number, minimum: 0, maximum: 100, description: "%"}
+        lux: {type: number, minimum: 0, maximum: 200000, description: лк}
+        pump: {type: integer, enum: [0, 1]}
+        lamp: {type: integer, enum: [0, 1]}
+    Status:
+      type: object
+      required: [device_id, online]
+      properties:
+        device_id: {type: string}
+        online: {type: boolean}
+        changed_at: {type: string, format: date-time}
+        buf: {type: integer, description: записів у локальному буфері}
+        dropped: {type: integer, description: витіснено через переповнення}
+        reconnects: {type: integer}
+        cfg_ver: {type: integer}
+        config: {type: [object, "null"]}
+    CommandState:
+      type: string
+      enum: [created, queued, delivered, succeeded, failed, expired]
+    CommandRequest:
+      type: object
+      required: [command]
+      properties:
+        command: {type: string, enum: [PUMP_ON, PUMP_OFF, LAMP_SET, AUTO_MODE, SET_CONFIG]}
+        params: {type: object, additionalProperties: {type: number}}
+    Command:
+      type: object
+      required: [command_id, device_id, command, state, created_at, expires_at]
+      properties:
+        command_id: {type: string}
+        device_id: {type: string}
+        command: {type: string}
+        params: {type: object}
+        state: {$ref: "#/components/schemas/CommandState"}
+        reason: {type: string, examples: [LIMIT, BUSY, TOO_WET, SOAK_PAUSE, NO_ACK]}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        delivered_at: {type: string, format: date-time}
+        succeeded_at: {type: string, format: date-time}
+    Image:
+      type: object
+      required: [image_id, device_id, state]
+      properties:
+        image_id: {type: string}
+        device_id: {type: string}
+        state: {type: string, enum: [requested, analyzed]}
+        size: {type: integer}
+        created_at: {type: string, format: date-time}
+        analyzed_at: {type: string, format: date-time}
+        predicted_class: {type: string, enum: [healthy, dry, mold]}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        model_version: {type: string}
+        url: {type: string, format: uri}
+    Error:
+      type: object
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: {code: {type: string}, message: {type: string}}
+        request_id: {type: string}

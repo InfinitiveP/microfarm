@@ -1,0 +1,10 @@
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+# B023: замикання викликаються в тій самій ітерації; B904: прошивка для MicroPython
+ignore = ["E402", "B008", "B023", "B904"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

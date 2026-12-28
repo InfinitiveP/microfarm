@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MicroFarm</title>
+<style>
+:root{color-scheme:light;--bg:#f6f7f5;--card:#fff;--ink:#191919;--ink2:#666;--line:#e4e4e0;--s1:#257de0;--good:#006c10;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#333;--s1:#338ced;--good:#5fd070;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:20px 16px 40px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;margin-bottom:16px}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--ink2)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:12px}
+.two{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.tile b{display:block;font-size:26px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 11px}
+button{cursor:pointer}button:hover{border-color:var(--s1)}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+input{width:76px}label{display:grid;gap:3px;font-size:13px;color:var(--ink2)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:5px 8px 5px 0;border-top:1px solid var(--line);font-weight:400}th{color:var(--ink2);border:0}
+.scroll{overflow-x:auto}svg{width:100%;height:auto;display:block}
+.photos{display:flex;gap:10px;overflow-x:auto}.photos figure{margin:0;flex:0 0 150px}.photos img{width:150px;border-radius:6px}figcaption{font-size:12px}
+#note{min-height:1.4em;margin:10px 0 0}
+</style>
+</head>
+<body><main>
+<header><h1>MicroFarm</h1><span id="conn" class="muted">підключення…</span></header>
+<section class="grid" id="tiles"></section>
+<section class="two">
+  <div class="card"><div class="row" style="justify-content:space-between"><h2 id="ctitle"></h2>
+    <select id="metric" aria-label="Показник"><option value="soil">Вологість субстрату</option><option value="temp">Температура</option><option value="hum">Вологість повітря</option><option value="lux">Освітленість</option></select></div>
+    <div id="chart"></div><div class="muted" id="tip">Наведіть курсор на графік, щоб побачити значення.</div></div>
+  <div class="card"><h2>Керування</h2>
+    <div class="row"><label>Полив, с<input id="dur" type="number" min="1" max="10" value="3"></label><button data-c="PUMP_ON">Полити</button><button data-c="PUMP_OFF">Зупинити помпу</button></div>
+    <div class="row" style="margin-top:10px"><button data-c="LAMP_SET" data-on="1">Увімкнути лампу</button><button data-c="LAMP_SET" data-on="0">Вимкнути лампу</button><button data-c="AUTO_MODE" data-on="1">Автоматичний режим</button></div>
+    <div class="row" style="margin-top:10px"><label>Поливати нижче, %<input id="smin" type="number" min="5" max="90" value="35"></label><label>Заборона вище, %<input id="smax" type="number" min="10" max="95" value="80"></label><button data-c="SET_CONFIG">Зберегти пороги</button></div>
+    <p id="note" role="status" class="muted"></p></div>
+</section>
+<section class="two">
+  <div class="card scroll"><h2>Останні команди</h2><table><thead><tr><th>Час</th><th>Команда</th><th>Стан</th><th>Відповідь, мс</th></tr></thead><tbody id="cmds"></tbody></table></div>
+  <div class="card"><h2>Фотографії та аналіз</h2><div class="photos" id="photos"></div></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), DEV=new URLSearchParams(location.search).get("device")||"shelf-001";
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const time=t=>new Date(t).toLocaleTimeString("uk");
+let token, rows=[], shown="";
+async function api(method,path,body){
+  const send=()=>fetch(path,{method,body:body&&JSON.stringify(body),headers:{Authorization:"Bearer "+token,...(body&&{"Idempotency-Key":crypto.randomUUID()})}});
+  let r=token&&await send();
+  if(!r||r.status===401){ token=(await (await fetch("/dev/token",{method:"POST",body:'{"user":"alice"}'})).json()).token; r=await send(); }
+  const data=await r.json(); if(!r.ok) throw Object.assign(new Error(data.error.message),{code:data.error.code}); return data;
+}
+const UNIT={soil:"%",temp:"°C",hum:"%",lux:"лк"};
+function chart(){
+  const m=$("metric").value, v=rows.map(r=>r[m]); $("ctitle").textContent=$("metric").selectedOptions[0].text+", "+UNIT[m];
+  if(v.length<2){$("chart").innerHTML='<p class="muted">Замало даних.</p>';return}
+  const W=640,H=220,L=44,B=24,lo=Math.min(...v),hi=Math.max(...v),pad=(hi-lo)*.1||1,a=lo-pad,b=hi+pad;
+  const x=i=>L+i*(W-L-10)/(v.length-1), y=n=>8+(b-n)*(H-B-8)/(b-a);
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc($("ctitle").textContent)}">`;
+  for(const n of [a,(a+b)/2,b]) s+=`<line x1="${L}" x2="${W-10}" y1="${y(n)}" y2="${y(n)}" stroke="var(--line)"/><text x="${L-6}" y="${y(n)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${n.toFixed(m==="lux"?0:1)}</text>`;
+  s+=`<text x="${L}" y="${H-6}" font-size="11" fill="var(--ink2)">${time(rows[0].ts)}</text><text x="${W-10}" y="${H-6}" text-anchor="end" font-size="11" fill="var(--ink2)">${time(rows.at(-1).ts)}</text>`;
+  s+=`<polyline fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" points="${v.map((n,i)=>x(i).toFixed(1)+","+y(n).toFixed(1)).join(" ")}"/><circle id="dot" r="4.5" fill="var(--s1)" stroke="var(--card)" stroke-width="2" cx="${x(v.length-1)}" cy="${y(v.at(-1))}"/></svg>`;
+  $("chart").innerHTML=s; const svg=$("chart").firstChild;
+  svg.onpointermove=e=>{const q=svg.getBoundingClientRect(),i=Math.max(0,Math.min(v.length-1,Math.round(((e.clientX-q.left)*W/q.width-L)/(W-L-10)*(v.length-1))));
+    $("dot").setAttribute("cx",x(i));$("dot").setAttribute("cy",y(v[i]));$("tip").textContent=`${time(rows[i].ts)}: ${v[i]} ${UNIT[m]}`};
+}
+async function refresh(){
+  try{
+    const [st,h,c,im]=await Promise.all([api("GET",`/devices/${DEV}/status`),api("GET",`/devices/${DEV}/history?limit=300&from=${new Date(rows.length?+new Date(rows.at(-1).ts)+1:Date.now()-3e6).toISOString()}`),api("GET",`/devices/${DEV}/commands?limit=8`),api("GET",`/devices/${DEV.replace("shelf","cam")}/images?limit=6`).catch(()=>({items:[]}))]);
+    rows=rows.concat(h.items).slice(-300); const t=rows.at(-1);
+    $("conn").textContent=`${DEV}: ${st.online?"● на зв'язку":"○ немає зв'язку"}, у буфері ${st.buf??0}, перепідключень ${st.reconnects??0}`;
+    $("conn").style.color=st.online?"var(--good)":"var(--bad)";
+    $("tiles").innerHTML=t?[["Субстрат",t.soil+" %"],["Температура",t.temp+" °C"],["Повітря",t.hum+" %"],["Освітленість",t.lux+" лк"],["Помпа",t.pump?"працює":"вимкнена"],["Лампа",t.lamp?"увімкнена":"вимкнена"]].map(([k,v])=>`<div class="card tile"><span class="muted">${k}</span><b>${esc(v)}</b></div>`).join(""):'<p class="muted">Телеметрії ще немає. Запустіть прошивку.</p>';
+    $("cmds").innerHTML=c.items.map(k=>`<tr><td>${time(k.created_at)}</td><td>${esc(k.command)} ${esc(Object.entries(k.params||{}).map(p=>p.join("=")).join(" "))}</td><td>${esc(k.state)}${k.reason?" ("+esc(k.reason)+")":""}</td><td>${k.delivered_at?new Date(k.delivered_at)-new Date(k.created_at):"–"}</td></tr>`).join("");
+    // Підписані URL щоразу нові, тому список оновлюється лише разом із фотографіями.
+    const key=im.items.map(p=>p.image_id+p.state).join(); if(key!==shown||!key) $("photos").innerHTML=im.items.map(p=>`<figure>${p.state==="analyzed"?`<img src="${esc(p.url)}" alt="Лоток мікрогріну">`:""}<figcaption>${time(p.created_at)}: ${esc(p.predicted_class||"очікує фото")} ${p.confidence??""}</figcaption></figure>`).join("")||'<p class="muted">Запустіть scripts/camera_sim.py.</p>'; shown=key;
+    chart();
+  }catch(e){$("conn").textContent="Помилка: "+e.message;$("conn").style.color="var(--bad)"}
+}
+document.querySelectorAll("button[data-c]").forEach(b=>b.onclick=async()=>{
+  const c=b.dataset.c, params=c==="PUMP_ON"?{duration_s:+$("dur").value}:c==="SET_CONFIG"?{soil_min:+$("smin").value,soil_max:+$("smax").value}:b.dataset.on?{on:+b.dataset.on}:{};
+  try{ let r=await api("POST",`/devices/${DEV}/commands`,{command:c,params});
+    for(let i=0;i<150;i++){ r=await api("GET","/commands/"+r.command_id); $("note").textContent=`${c}: ${r.state}${r.reason?" ("+r.reason+")":""}`; if(["succeeded","failed","expired"].includes(r.state))break; await new Promise(z=>setTimeout(z,600)); }
+  }catch(e){$("note").textContent=`${c}: ${e.message}`} refresh();
+});
+$("metric").onchange=chart; refresh(); setInterval(refresh,5000);
+</script></body></html>

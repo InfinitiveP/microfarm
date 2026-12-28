@@ -1,0 +1,9 @@
+boto3>=1.40
+moto[dynamodb]>=5
+cryptography>=43
+paho-mqtt>=2.1
+pillow>=11
+pytest>=8
+cfn-lint>=1.40
+openapi-spec-validator>=0.7
+ruff>=0.8

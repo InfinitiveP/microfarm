@@ -1,0 +1,53 @@
+{
+ "test": "images",
+ "at": "2026-12-27T18:11:29Z",
+ "host": "Windows 11, Python 3.12.6, 16 CPU",
+ "duration_s": 63,
+ "result": [
+  {
+   "jpeg_bytes": 79031,
+   "base64": {
+    "wire_bytes": 105602,
+    "peak_memory_bytes": 369501,
+    "p50_ms": 915,
+    "max_ms": 953
+   },
+   "direct": {
+    "wire_bytes": 79222,
+    "peak_memory_bytes": 17597,
+    "p50_ms": 743,
+    "max_ms": 752
+   }
+  },
+  {
+   "jpeg_bytes": 117208,
+   "base64": {
+    "wire_bytes": 156506,
+    "peak_memory_bytes": 547665,
+    "p50_ms": 1323,
+    "max_ms": 1348
+   },
+   "direct": {
+    "wire_bytes": 117400,
+    "peak_memory_bytes": 17597,
+    "p50_ms": 1029,
+    "max_ms": 1038
+   }
+  },
+  {
+   "jpeg_bytes": 200901,
+   "base64": {
+    "wire_bytes": 268094,
+    "peak_memory_bytes": 938223,
+    "p50_ms": 2167,
+    "max_ms": 2184
+   },
+   "direct": {
+    "wire_bytes": 201093,
+    "peak_memory_bytes": 17597,
+    "p50_ms": 1680,
+    "max_ms": 1685
+   }
+  }
+ ]
+}

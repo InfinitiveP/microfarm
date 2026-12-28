@@ -1,0 +1,15 @@
+{
+ "test": "restore",
+ "at": "2026-12-27T18:11:29Z",
+ "host": "Windows 11, Python 3.12.6, 16 CPU",
+ "duration_s": 6,
+ "result": {
+  "items": 1440,
+  "table_lost": true,
+  "restored": 1440,
+  "identical": true,
+  "backup_s": 0.57,
+  "restore_s": 0.31,
+  "backup_bytes": 122730
+ }
+}
